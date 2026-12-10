@@ -1,0 +1,81 @@
+---
+layout: post
+title: "Entregável de Software: Arquitetura Dual-ESP32, Firmware e Statecharts do GASr"
+date: 2026-12-04
+---
+
+# Entregável de Software — Arquitetura, Firmware e Statecharts
+
+**Disciplina:** Oficina de Integração — Engenharia Eletrônica (UTFPR - Curitiba)  
+**Equipe:** Adrian Valt Hohmann, Fabio Manoel, Luiz Henrique de Souza Correia e Rafael JS  
+**Data do Entregável:** 04/12/2026  
+
+---
+
+## 1. Visão Geral da Arquitetura de Software
+
+Com a estrutura física e a eletrônica integradas, concluímos o desenvolvimento e a modelagem do software embarcado do **GASr (Guardião Automatizado Sobre Rodas)**. Para garantir resposta em tempo real no controle dos motores sem sofrer interferências da rede Wi-Fi ou da leitura de sensores ambientais, a arquitetura foi dividida em dois microcontroladores independentes operando com **FreeRTOS em modo dual-core**:
+
+- **ESP32 Preta (Navegação e Tração):** Dedicada exclusivamente ao seguimento de linha em alta frequência, controle PWM da ponte H (L298N) e identificação das marcações de setor.
+- **ESP32-S3 Vermelha (Sensoriamento e Supervisório):** Responsável pela leitura dos sensores ambientais (BME280 e 4 sensores de gás MQ), controle do módulo de 8 LEDs RGB, histórico de passadas e hospedagem da interface web via Access Point próprio (`GASr` — `192.168.4.1`)[cite: 35, 36].
+
+---
+
+## 2. ESP32 Preta — Controle de Movimento e Máquina de Estados
+
+O firmware da ESP32 Preta divide as responsabilidades entre os dois núcleos:
+- **Core 1 (`TaskSeguidorEMotores` — 100 Hz):** Lê a barra de 8 sensores de linha, aplica o controle PD (`Kp = 0.025`, `Kd = 0.080`) e ajusta o PWM dos motores esquerdo e direito.
+- **Core 0 (`TaskSetorEComunicacao`):** Gerencia a máquina de estados de navegação (`SEGUINDO_LINHA`, `AVANCANDO_POS_SETOR`, `PARADO_SETOR_4S` e `PARADO_ORDEM_VERMELHA`). Ao detectar uma marca de setor, a placa envia um pulso de sincronização de 50 ms para a placa vermelha, avança por 350 ms para sair da marcação e para por 4 segundos antes de retomar o percurso (ciclo de setores `0 → 1 → 2 → 3 → 0`)[cite: 35].
+
+<p align="center">
+  <img src="/BlogGASr/assets/images/statechart_sw_esp_preta.png" alt="Statechart de Software (Alto Nível) da ESP32 Preta" width="100%">
+</p>
+
+<p align="center">
+  <img src="/BlogGASr/assets/images/statechart_fw_esp_preta.png" alt="Statechart de Firmware (Dual-Core) da ESP32 Preta" width="100%">
+</p>
+
+---
+
+## 3. ESP32-S3 Vermelha — Monitoramento Ambiental e Supervisório Web
+
+A ESP32-S3 Vermelha concentra a inteligência de monitoramento e a interface com o operador:
+- **Core 1 (`TaskSensoresELeds` — 20 Hz):** Realiza a leitura dos sensores de gás (MQ-2, MQ-4, MQ-135 e MQ-136) e do sensor BME280 (temperatura, umidade e pressão), atualiza os picos de cada setor e controla os 8 LEDs RGB.
+- **Core 0 (`TaskServidorWeb`):** Atende às requisições HTTP do painel web embarcado, permitindo visualizar telemetria em tempo real, ajustar limiares de gás e temperatura, alternar o modo dos LEDs (automático ou manual) e acionar a parada ou liberação remota do carrinho.
+- **Trava de Alerta e Histórico:** Quando qualquer leitura excede os limiares configurados, o sistema ativa uma trava visual (banner crítico na interface e LEDs piscando em amarelo) que só é liberada após confirmação manual do operador, mantendo o registro circular das últimas 8 passadas por setor[cite: 36].
+
+<p align="center">
+  <img src="/BlogGASr/assets/images/statechart_sw_esp_vermelha.png" alt="Statechart de Software (Alto Nível) da ESP32-S3 Vermelha" width="100%">
+</p>
+
+<p align="center">
+  <img src="/BlogGASr/assets/images/statechart_fw_esp_vermelha.png" alt="Statechart de Firmware (Regiões Ortogonais) da ESP32-S3 Vermelha" width="100%">
+</p>
+
+---
+
+## 4. Comunicação Entre Placas e Interface Web
+
+A integração entre os dois microcontroladores é feita por meio de **3 sinais digitais diretos (GPIO)**, garantindo baixa latência e simplicidade na sincronização de estados:
+
+| Sinal | ESP32 Preta | ESP32-S3 Vermelha | Função |
+| :--- | :--- | :--- | :--- |
+| **Ordem de Parada** | Pino `19` (Entrada) | Pino `15` (Saída) | Interrompe imediatamente os motores quando acionado pela interface web |
+| **Confirmação de Parado** | Pino `21` (Saída) | Pino `16` (Entrada) | Informa o status físico de parada do carrinho (atualiza LEDs e painel) |
+| **Pulso de Setor** | Pino `22` (Saída) | Pino `17` (Interrupção) | Pulso de 50 ms que registra a passada no histórico e avança o setor atual[cite: 35, 36] |
+
+O diagrama de sequência abaixo ilustra o fluxo completo de comunicação entre o navegador do operador, a ESP32-S3 Vermelha e a ESP32 Preta:
+
+<p align="center">
+  <img src="/BlogGASr/assets/images/diagrama_sequencia_comunicacao.png" alt="Diagrama de Sequência da Comunicação do GASr" width="100%">
+</p>
+
+---
+
+## Próximos Passos
+
+Com o firmware das duas placas implementado, testado e documentado por meio dos statecharts, as próximas etapas focarão na validação integrada em pista:
+
+1. Calibração fina dos ganhos PD (`Kp` e `Kd`) e da velocidade base na pista definitiva de testes.
+2. Validação dos limiares de disparo dos sensores MQ e do BME280 em cenários simulados de ocorrência.
+3. Testes de autonomia das baterias e estabilidade da interface web sob operação contínua.
